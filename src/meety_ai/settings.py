@@ -69,3 +69,8 @@ class AnalysisSettings(Settings):
     openrouter_api_key: SecretStr = Field(validation_alias="OPENROUTER_API_KEY")
     modal_token_id: str = Field(validation_alias="MODAL_TOKEN_ID")
     modal_token_secret: SecretStr = Field(validation_alias="MODAL_TOKEN_SECRET")
+    # 비어 있으면 RabbitMQ 작업 수신을 시작하지 않는다. 인증 정보가 포함되므로 SecretStr로 둔다.
+    rabbitmq_url: SecretStr | None = None
+    summary_prefetch: int = Field(default=4, gt=0)
+    # 종료 시 실행 중인 작업을 기다리는 시간. 넘기면 요청은 미확인으로 남아 재전달된다.
+    rabbitmq_shutdown_grace_seconds: float = Field(default=30.0, gt=0)

@@ -1,10 +1,11 @@
-"""분석 앱을 조립하고 챗봇·요약·화자 분리·화자 임베딩 HTTP 요청을 처리한다."""
+"""분석 앱을 조립하고 HTTP 요청과 RabbitMQ 작업 요청을 처리한다."""
 
 import os
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
 import httpx
+import structlog
 from dotenv import load_dotenv
 from fastapi import FastAPI
 from langchain_openai import ChatOpenAI
@@ -13,12 +14,16 @@ from meety_ai.app import create_app
 from meety_ai.assistant.router import AssistantNotReadyError, assistant_router, handle_not_ready
 from meety_ai.chat.router import chat_router
 from meety_ai.diarization.router import diarization_router
+from meety_ai.messaging import tasks
+from meety_ai.messaging.consumer import run_consumers
 from meety_ai.metric.chain import create_metric_chain
 from meety_ai.metric.router import metric_router
 from meety_ai.settings import AnalysisSettings
 from meety_ai.speaker_embedding.router import speaker_embedding_router
 from meety_ai.summary.chain import create_summary_chain
 from meety_ai.summary.router import summary_router
+
+logger = structlog.stdlib.get_logger(__name__)
 
 
 def create_analysis_app() -> FastAPI:
@@ -53,7 +58,17 @@ def create_analysis_app() -> FastAPI:
                 timeout=10,
             ) as backend_client:
                 app.state.backend_client = backend_client
-                yield
+                if settings.rabbitmq_url is None:
+                    logger.warning("task_consumers_disabled")
+                    yield
+                    return
+                async with run_consumers(
+                    settings.rabbitmq_url.get_secret_value(),
+                    [(tasks.SUMMARY, settings.summary_prefetch)],
+                    app.state,
+                    settings.rabbitmq_shutdown_grace_seconds,
+                ):
+                    yield
 
     app.router.lifespan_context = lifespan
     # Modal SDK는 .env 파일이 아니라 환경 변수에서 토큰을 읽으므로 설정 값을 넘겨준다.
