@@ -39,6 +39,8 @@ async def _execute(task: Task, request: TaskRequest, state: Any) -> TaskEvent:
             # 오류 메시지에 presigned URL 등 입력 원문이 섞이므로 개수만 남긴다.
             logger.warning("task_invalid_input", error_count=exc.error_count())
             raise TaskError("invalid_request", "작업 입력 형식이 올바르지 않습니다.") from None
+        if (meeting_id := getattr(payload, "meeting_id", None)) is not None:
+            bind_contextvars(meeting_id=meeting_id)
         return TaskEvent.succeeded(request, await task.run(payload, state))
     except TaskError as error:
         return TaskEvent.failed(request, error.code)

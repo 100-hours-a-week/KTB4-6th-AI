@@ -5,9 +5,11 @@ from unittest.mock import AsyncMock
 import pytest
 from langchain_core.language_models.fake_chat_models import FakeListChatModel
 
+from meety_ai.chat.schemas import ChatAnswer, Citation
 from meety_ai.messaging import consumer, tasks
 from meety_ai.messaging.consumer import handle_message
 from meety_ai.settings import Settings
+from meety_ai.speaker_embedding.schemas import SpeakerEmbeddingResponse
 from meety_ai.summary.chain import create_summary_chain
 
 TOKEN = "f47ac10b-58cc-4372-a567-0e02b2c3d479"
@@ -177,3 +179,151 @@ async def test_publish_failure_leaves_request_unacked(monkeypatch):
 
     assert publish.await_count == consumer.PUBLISH_ATTEMPTS
     message.ack.assert_not_awaited()
+
+
+def envelope(request_type: str, input_: dict) -> bytes:
+    return json.dumps(
+        {
+            "schemaVersion": 1,
+            "aiRequestId": 101,
+            "processingToken": TOKEN,
+            "requestType": request_type,
+            "input": input_,
+        }
+    ).encode()
+
+
+async def fake_diarize(audio_url, timeout_seconds):
+    return [{"speaker_id": 1, "start_ms": 0, "end_ms": 2500}]
+
+
+def speaker_embedding(model_version: str):
+    async def embed(audio_url, timeout_seconds):
+        return SpeakerEmbeddingResponse(model_version=model_version, embedding=[0.12, -0.34])
+
+    return embed
+
+
+AUDIO_URL = "https://example.com/audio?signature=secret"
+SEGMENT = {"segmentId": 801, "content": "배포는 금요일입니다.", "startedAtMs": 0, "endedAtMs": 2500}
+
+
+# 테스트 이름: test_task_publishes_result_in_contract_shape
+# 목적: 지표·챗봇·화자 분리·음성 임베딩 요청이 기존 HTTP 응답과 같은 result로 발행되는지 보호한다.
+# 준비: LLM·Modal 호출을 고정 결과로 대체하고, 화자 미확인 구간·근거 ID null을 포함한다.
+# 실행: 작업별 요청 envelope를 해당 작업의 handle_message에 전달한다.
+# 기대 결과: SUCCEEDED와 이슈 #158 형식의 result 발행 뒤 ack 1회.
+# 실패 조건: 화자 분리의 speakerId null이 빠지거나, 챗봇 근거의 null ID가 남거나, 형식이 달라진다.
+@pytest.mark.parametrize(
+    "task,input_,expected",
+    [
+        (
+            tasks.METRIC,
+            {"requestId": "101", "meetingId": 42, "summary": "배포 논의", "segments": []},
+            {
+                "requestId": "101",
+                "meetingId": 42,
+                "offTopic": {"durationMs": None},
+                "agendas": None,
+            },
+        ),
+        (
+            tasks.CHAT,
+            {
+                "aiRequestId": 101,
+                "meetingId": 42,
+                "teamId": 1,
+                "question": "배포 일정은?",
+                "conversationHistory": [],
+                "transcriptSegments": [],
+            },
+            {
+                "answer": "**금요일**입니다.",
+                "citations": [{"sourceType": "transcript", "meetingId": 42, "segmentId": 801}],
+            },
+        ),
+        (
+            tasks.DIARIZATION,
+            {
+                "requestId": "101",
+                "meetingId": 42,
+                "audioUrl": AUDIO_URL,
+                "segments": [
+                    SEGMENT,
+                    {**SEGMENT, "segmentId": 802, "startedAtMs": 9000, "endedAtMs": 9500},
+                ],
+            },
+            {
+                "meetingId": 42,
+                "segments": [
+                    {**SEGMENT, "speakerId": 1},
+                    {
+                        **SEGMENT,
+                        "segmentId": 802,
+                        "startedAtMs": 9000,
+                        "endedAtMs": 9500,
+                        "speakerId": None,
+                    },
+                ],
+            },
+        ),
+        (
+            tasks.SPEAKER_EMBEDDING,
+            {"audioUrl": AUDIO_URL, "targetModelVersion": "speaker-model-v2"},
+            {"modelVersion": "speaker-model-v2", "embedding": [0.12, -0.34]},
+        ),
+    ],
+    ids=["metric", "chat", "diarization", "speaker_embedding"],
+)
+async def test_task_publishes_result_in_contract_shape(monkeypatch, task, input_, expected):
+    answer = ChatAnswer(
+        answer="**금요일**입니다.",
+        citations=[Citation(source_type="transcript", meeting_id=42, segment_id=801)],
+    )
+    monkeypatch.setattr(tasks, "generate_answer", AsyncMock(return_value=answer))
+    monkeypatch.setattr(tasks, "embed_speaker", speaker_embedding("speaker-model-v2"))
+    state = app_state()
+    # 전사가 없는 지표 요청은 chain을 호출하지 않는다.
+    state.metric_chain = None
+    state.chat_model = object()
+    state.backend_client = object()
+    state.diarize = fake_diarize
+    calls = []
+
+    await handle_message(
+        incoming(envelope(task.request_type, input_), calls), task, state, recorder(calls)
+    )
+
+    assert calls == [
+        {
+            "schemaVersion": 1,
+            "aiRequestId": 101,
+            "processingToken": TOKEN,
+            "requestType": task.request_type,
+            "eventType": "SUCCEEDED",
+            "result": expected,
+        },
+        "ack",
+    ]
+
+
+# 테스트 이름: test_speaker_embedding_model_mismatch_publishes_failed
+# 목적: 모델 교체 중 기대와 다른 모델로 계산한 벡터를 성공으로 돌려보내지 않는지 보호한다.
+# 준비: v1을 반환하는 임베딩 호출과 targetModelVersion=v2 요청.
+# 실행: 음성 임베딩 요청을 handle_message에 전달한다.
+# 기대 결과: FAILED / model_version_mismatch 발행 뒤 ack 1회.
+# 실패 조건: 다른 버전의 벡터를 SUCCEEDED로 발행하거나 다른 코드로 실패한다.
+async def test_speaker_embedding_model_mismatch_publishes_failed(monkeypatch):
+    monkeypatch.setattr(tasks, "embed_speaker", speaker_embedding("speaker-model-v1"))
+    calls = []
+    body = envelope(
+        "SPEAKER_EMBEDDING", {"audioUrl": AUDIO_URL, "targetModelVersion": "speaker-model-v2"}
+    )
+
+    await handle_message(
+        incoming(body, calls), tasks.SPEAKER_EMBEDDING, app_state(), recorder(calls)
+    )
+
+    expected = failed("model_version_mismatch")
+    expected["requestType"] = "SPEAKER_EMBEDDING"
+    assert calls == [expected, "ack"]

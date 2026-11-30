@@ -64,7 +64,13 @@ def create_analysis_app() -> FastAPI:
                     return
                 async with run_consumers(
                     settings.rabbitmq_url.get_secret_value(),
-                    [(tasks.SUMMARY, settings.summary_prefetch)],
+                    [
+                        (tasks.SUMMARY, settings.summary_prefetch),
+                        (tasks.METRIC, settings.metric_prefetch),
+                        (tasks.CHAT, settings.chat_prefetch),
+                        (tasks.DIARIZATION, settings.diarization_prefetch),
+                        (tasks.SPEAKER_EMBEDDING, settings.speaker_embedding_prefetch),
+                    ],
                     app.state,
                     settings.rabbitmq_shutdown_grace_seconds,
                 ):

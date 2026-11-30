@@ -117,7 +117,7 @@ ADR-0003·0010에서 검토한 대안이다. AI가 job 상태와 결과 보존, 
 
 | 분류 | 코드 |
 | --- | --- |
-| 재시도 가능 | `timeout`, `provider_failed`, `call_failed`, `download_failed`, `inference_failed`, `invalid_response`, `unknown`, `retrieval_failed`, `generation_failed`, `model_version_mismatch`, `internal_error` |
+| 재시도 가능 | `timeout`, `provider_failed`, `call_failed`, `download_failed`, `inference_failed`, `invalid_response`, `unknown`, `retrieval_failed`, `generation_failed`, `execution_limit_exceeded`, `model_version_mismatch`, `internal_error` |
 | 최종 실패 | `invalid_request`, `decode_failed`, `invalid_audio`, `forbidden` |
 
 `internal_error`·`model_version_mismatch`는 새로 추가하는 코드다.

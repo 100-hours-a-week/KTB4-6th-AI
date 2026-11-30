@@ -14,11 +14,16 @@ logger = structlog.stdlib.get_logger(__name__)
 chat_router = APIRouter()
 
 
+def chat_ready(state) -> bool:
+    """답변 생성에 필요한 모델과 Backend 조회 키가 준비됐는지 확인한다."""
+    return state.chat_model is not None and state.settings.internal_api_key is not None
+
+
 @chat_router.post("/v1/chat", response_model=ChatResponse, response_model_exclude_none=True)
 async def answer_question(payload: ChatRequest, request: Request) -> ChatResponse | JSONResponse:
     bind_contextvars(meeting_id=payload.meeting_id, ai_request_id=payload.ai_request_id)
     settings = request.app.state.settings
-    if request.app.state.chat_model is None or settings.internal_api_key is None:
+    if not chat_ready(request.app.state):
         return JSONResponse(
             status_code=503,
             content={
