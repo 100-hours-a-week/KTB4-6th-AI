@@ -2,7 +2,9 @@
 
 # Status
 
-Accepted
+Accepted (일부 대체: ADR-0016)
+
+요약·지표 요청의 전송 방식은 [ADR-0016](0016-backend-ai-analysis-rabbitmq.md)에 따라 RabbitMQ 요청 큐와 응답 Exchange로 대체한다. Backend가 작업 상태와 결과의 진실 원본을 소유하고 AI가 결과를 별도로 기록하지 않는다는 책임 경계는 유지한다.
 
 ---
 ## Context
