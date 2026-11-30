@@ -11,6 +11,12 @@ class SpeakerEmbeddingRequest(Message):
     audio_url: Annotated[str, StringConstraints(pattern=r"^https://[^/\s?#]+\S*$", max_length=4096)]
 
 
+class SpeakerEmbeddingTaskRequest(SpeakerEmbeddingRequest):
+    """RabbitMQ 재생성 요청. Backend가 기대하는 모델 버전을 함께 보낼 수 있다."""
+
+    target_model_version: Annotated[str, StringConstraints(min_length=1)] | None = None
+
+
 class SpeakerEmbeddingResponse(Message):
     model_version: Annotated[str, StringConstraints(min_length=1)]
     # NaN·Infinity·빈 배열은 성공 결과로 반환하지 않는다.

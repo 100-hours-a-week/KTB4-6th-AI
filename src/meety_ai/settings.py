@@ -69,3 +69,14 @@ class AnalysisSettings(Settings):
     openrouter_api_key: SecretStr = Field(validation_alias="OPENROUTER_API_KEY")
     modal_token_id: str = Field(validation_alias="MODAL_TOKEN_ID")
     modal_token_secret: SecretStr = Field(validation_alias="MODAL_TOKEN_SECRET")
+    # 비어 있으면 RabbitMQ 작업 수신을 시작하지 않는다. 인증 정보가 포함되므로 SecretStr로 둔다.
+    rabbitmq_url: SecretStr | None = None
+    # 큐별 prefetch는 해당 작업의 동시 실행 수 한도다.
+    summary_prefetch: int = Field(default=4, gt=0)
+    metric_prefetch: int = Field(default=4, gt=0)
+    chat_prefetch: int = Field(default=8, gt=0)
+    # 화자 분리는 L4 GPU에서 오래 실행되므로 적게 받는다.
+    diarization_prefetch: int = Field(default=2, gt=0)
+    speaker_embedding_prefetch: int = Field(default=4, gt=0)
+    # 종료 시 실행 중인 작업을 기다리는 시간. 넘기면 요청은 미확인으로 남아 재전달된다.
+    rabbitmq_shutdown_grace_seconds: float = Field(default=30.0, gt=0)

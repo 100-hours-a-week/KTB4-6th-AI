@@ -2,7 +2,9 @@
 
 ## Status
 
-Accepted
+Accepted (일부 대체: ADR-0016)
+
+회의 QnA 요청·결과의 전송 방식은 [ADR-0016](0016-backend-ai-analysis-rabbitmq.md)에 따라 RabbitMQ 요청 큐와 응답 Exchange로 대체한다. QnA를 analysis에 배치하는 배포 경계, `/internal/v1/qna/**` 조회와 인증, 질문 상태를 Backend가 관리한다는 책임 경계는 유지한다.
 
 ---
 
